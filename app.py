@@ -13,19 +13,36 @@ NAMES = {"deeplabv3plus": "DeepLabv3+ (ResNet50)", "attention_unet": "Attention 
 
 st.set_page_config(page_title="Phân đoạn vùng bệnh trên lá", page_icon="🍃", layout="wide")
 
-@st.cache_resource
+def extract(z):
+    """Lấy file từ result.zip hoặc các zip 1_, 2_, 4_ (kể cả zip lồng trong zip)."""
+    with zipfile.ZipFile(z) as f:
+        for m in f.namelist():
+            base = Path(m).name
+            if "__MACOSX" in m or not base or base.startswith("."):
+                continue
+            inner = base.endswith(".zip") and base.startswith(("1_", "2_", "4_"))
+            if inner or base.endswith((".pth", ".csv", ".png")):
+                out = DATA / base
+                if not out.exists():
+                    tmp = DATA / (base + ".tmp")
+                    tmp.write_bytes(f.read(m))
+                    tmp.replace(out)
+                if inner:
+                    extract(out)
+
 def unpack():
-    """Giải nén trọng số và kết quả từ các file zip trong thư mục result/."""
     DATA.mkdir(exist_ok=True)
-    for z in ROOT.rglob("*.zip"):
-        if z.name.startswith(("1_", "2_", "4_")) and "__MACOSX" not in z.parts:
-            with zipfile.ZipFile(z) as f:
-                for m in f.namelist():
-                    if "__MACOSX" not in m and not m.endswith("/") and not (DATA / Path(m).name).exists():
-                        (DATA / Path(m).name).write_bytes(f.read(m))
+    # tìm trong thư mục app và thư mục chứa nó (nơi thường giải nén result.zip)
+    for folder in (ROOT, ROOT.parent):
+        for pat in ("result*.zip", "[124]_*.zip", "result/[124]_*.zip", "result*/result/[124]_*.zip"):
+            for z in folder.glob(pat):
+                extract(z)
 
 def find(name):
-    return next(ROOT.rglob(name), None)
+    for folder in (DATA, ROOT, ROOT.parent / "result"):
+        hit = next(folder.rglob(name), None)
+        if hit:
+            return hit
 
 @st.cache_resource
 def load(name):
@@ -55,7 +72,8 @@ unpack()
 models = [m for m in NAMES if find(f"{m}_best.pth")]
 st.title("Phân đoạn vùng bệnh trên lá cây")
 if not models:
-    st.error("Chưa thấy trọng số. Đặt thư mục result (các file 2_weight_*.zip) cạnh app.py rồi tải lại trang.")
+    st.error("Chưa thấy trọng số. Chép file result.zip (không cần giải nén) vào thư mục dưới đây, rồi tải lại trang.")
+    st.code(str(ROOT), language=None)
     st.stop()
 
 with st.sidebar:
